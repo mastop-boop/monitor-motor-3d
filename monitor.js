@@ -9,7 +9,8 @@ const $ = id => document.getElementById(id);
 const fin = Number.isFinite;
 const TOPIC = 'uni-lab/e7b914ca52/adxl345';
 const TOPIC_I = TOPIC + '/corriente';
-const BROKER = 'wss://test.mosquitto.org:8081/mqtt';
+// Broker público HiveMQ (el de Mosquitto dejó de aceptar WebSocket). Debe coincidir con setServer() del firmware.
+const BROKER = 'wss://broker.hivemq.com:8884/mqtt';
 const MAX_ROWS = 300000;               // ~8 h a 10 muestras/s
 const ESTADOS_FW = ['Calibrando','En reposo','Sin referencia','Fase incierta','Motor normal (estimado)',
   'Posible desalineación','Tomando referencia','Revisar corriente','Sin ADXL345'];

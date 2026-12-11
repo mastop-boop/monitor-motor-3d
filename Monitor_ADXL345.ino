@@ -354,7 +354,7 @@ void setup(){
   snprintf(sesion,sizeof(sesion),"%08lx",(unsigned long)esp_random());
   snprintf(cliente,sizeof(cliente),"motor-%s",sesion);
   mqtt.setBufferSize(1280);
-  mqtt.setServer("test.mosquitto.org",1883);mqtt.setSocketTimeout(3);
+  mqtt.setServer("broker.hivemq.com",1883);mqtt.setSocketTimeout(3);   // mismo broker que la web (monitor.js)
   xTaskCreate(adquirir,"sensores",6144,nullptr,3,nullptr);
   xTaskCreate(pantalla,"OLED",6144,nullptr,1,nullptr);
 }
