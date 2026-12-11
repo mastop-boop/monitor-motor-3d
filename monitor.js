@@ -105,6 +105,7 @@ function ingest(s){
     vibLv: fin(mag) ? vibLevel(st.vibEma) : null, tLv: tempLevel(s.T), cLv: curLevel(s.I, s.unit), mis: st.mis
   };
   rows.push(row);
+  window.Golpes?.muestra(row);              // clasificador de golpes (golpes.js)
   // estadística de vibración de la sesión
   if (row.vibLv) { st.zc[row.vibLv]++; st.vmaxS = Math.max(st.vmaxS, row.vf); }
   if (row.mis && !st.misPrev) st.misN++;
@@ -875,6 +876,7 @@ function resetFilters(){
 }
 function setMode(mode){
   st.mode = mode; resetFilters();
+  window.Golpes?.reiniciar();
   document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
   $('demoBar').hidden = mode !== 'demo';
   clearInterval(sim.timer); sim.timer = null;
