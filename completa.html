@@ -355,6 +355,7 @@
           <label>Relación axial/radial (solo referencia)<input type="number" step="0.05" min="0" data-k="ratio"></label>
       <label>Movimiento brusco: salto mínimo (mg)<input type="number" step="1" min="1" data-k="salto"></label>
       <label>Aviso de eje desalineado dura (s)<input type="number" step="1" min="1" max="120" data-k="hold"></label>
+      <button type="button" class="btn ghost" id="calVib" style="grid-column:1/-1" title="Con el motor EN MARCHA normal: mide 15 s de vibración y ajusta los umbrales a partir de ella">⚖ Calibrar con el motor actual (15 s)</button>
         </fieldset>
         <fieldset>
           <legend>Temperatura (°C)</legend>
@@ -397,6 +398,6 @@
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script src="motor3d.js?v=1"></script>
 <script src="voz.js?v=2"></script>
-<script src="monitor.js?v=17"></script>
+<script src="monitor.js?v=19"></script>
 </body>
 </html>

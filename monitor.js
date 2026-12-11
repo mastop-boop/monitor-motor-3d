@@ -15,7 +15,7 @@ const MAX_ROWS = 300000;               // ~8 h a 10 muestras/s
 const ESTADOS_FW = ['Calibrando','En reposo','Sin referencia','Fase incierta','Motor normal (estimado)',
   'Posible desalineación','Tomando referencia','Revisar corriente','Sin ADXL345'];
 const FASES = ['Indeterminada','Estrella (Y)','Delta (Δ)'];
-const DEF = {vibMed:10, vibAlt:25, axial:'X', ratio:0.5, tWarn:60, tHigh:75, tCrit:90, iNom:2, iZona:0.10, salto:30, hold:10, sound:false};
+const DEF = {vibMed:120, vibAlt:200, axial:'X', ratio:0.5, tWarn:60, tHigh:75, tCrit:90, iNom:2, iZona:0.10, salto:100, hold:10, sound:false};
 // Zona muerta de corriente: por debajo de este valor el motor se considera apagado y se muestra 0 A
 // (elimina el residuo del lazo 4-20 mA en reposo). El valor medido sin corte se conserva en la descarga CSV.
 const corteI = v => fin(v) && v < (fin(cfg.iZona) ? cfg.iZona : DEF.iZona) ? 0 : v;
@@ -975,6 +975,35 @@ form.addEventListener('change', () => {
 });
 $('cfgReset').onclick = () => { cfg = {...DEF}; store.set('mc-cfg', JSON.stringify(cfg)); fillCfg(); buildThermo(); buildScale(); dirty = true;
   $('cfgMsg').textContent = 'Umbrales restablecidos a los valores de referencia.'; $('cfgMsg').className = 'note'; };
+
+/* Calibrar con el motor actual: toma 15 s de vibración en marcha normal y fija los umbrales a partir de ella.
+   Media = 1,6 × nivel normal y Alta = 2,5 × nivel normal (las proporciones de las zonas de la ISO 10816);
+   el salto de «movimiento brusco» = el propio nivel normal (un golpe que lo duplica). */
+$('calVib').onclick = () => {
+  const btn = $('calVib'), msg = $('cfgMsg'), t0 = Date.now(), vals = [];
+  if (!rows.length || Date.now() - rows.at(-1).ts > 3000) { msg.textContent = 'No llegan datos del sensor: conecte el ESP32 o use el modo Demo antes de calibrar.'; msg.className = 'note err'; return; }
+  btn.disabled = true; msg.className = 'note'; msg.textContent = 'Calibrando: mantenga el motor en su marcha normal durante 15 s…';
+  const id = setInterval(() => {
+    const r = rows.at(-1);
+    if (r && fin(r.mag) && Date.now() - r.ts < 1500 && r.ts !== (vals.ult || 0)) { vals.push(r.mag); vals.ult = r.ts; }
+    btn.textContent = `⚖ Calibrando… ${Math.max(0, Math.ceil(15 - (Date.now() - t0) / 1000))} s`;
+    if (Date.now() - t0 < 15000) return;
+    clearInterval(id); btn.disabled = false; btn.textContent = '⚖ Calibrar con el motor actual (15 s)';
+    if (vals.length < 40) { msg.textContent = 'Muy pocas lecturas válidas del sensor (' + vals.length + '). Revise la conexión del ADXL345 e intente de nuevo.'; msg.className = 'note err'; return; }
+    vals.sort((a, b) => a - b);
+    const p95 = vals[Math.floor(vals.length * 0.95)], r5 = x => Math.max(5, Math.round(x / 5) * 5);
+    if (p95 < 25) {   // con el motor parado el sensor marca unos pocos mg: calibrar así dejaría umbrales demasiado bajos
+      msg.textContent = `La vibración medida es muy baja (≈ ${p95.toFixed(0)} mg): el motor parece apagado. No se cambió nada. Arranque el motor, espere a que se estabilice y vuelva a calibrar.`;
+      msg.className = 'note err'; return;
+    }
+    cfg = {...cfg, vibMed: r5(1.6 * p95), vibAlt: r5(2.5 * p95), salto: Math.max(30, r5(p95))};
+    store.set('mc-cfg', JSON.stringify(cfg)); fillCfg();
+    st.lv = {vib:null, temp:null, cur:null, mis:st.mis}; buildScale(); if (rows.length) updateUI(rows.at(-1)); dirty = true;
+    msg.textContent = `Calibrado con ${vals.length} lecturas: vibración normal ≈ ${p95.toFixed(0)} mg → Media desde ${cfg.vibMed} mg, Alta desde ${cfg.vibAlt} mg, movimiento brusco desde un salto de ${cfg.salto} mg.`;
+    msg.className = 'note ok';
+    logEvent('Configuración', 'Calibración', 'ok', `Umbrales de vibración calibrados con el motor actual (normal ≈ ${p95.toFixed(0)} mg): Media ${cfg.vibMed} mg · Alta ${cfg.vibAlt} mg · salto ${cfg.salto} mg`);
+  }, 100);
+};
 
 /* ---------- descargas ---------- */
 function download(name, content, type){
