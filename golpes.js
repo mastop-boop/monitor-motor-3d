@@ -199,11 +199,11 @@ function pintarActual(e) {
   if (!e) { $('gpIco').textContent = '◌'; $('gpIco').className = 'gp-ico'; $('gpTit').textContent = 'Esperando un golpe…';
     $('gpSub').textContent = 'Se detecta por el cambio brusco de vibración respecto del nivel previo.'; $('gpExp').textContent = ''; barras(null, $('gpBars')); return; }
   if (e.k < 0) { $('gpIco').textContent = '⚡'; $('gpIco').className = 'gp-ico gp-esp'; $('gpTit').textContent = 'Cambio brusco detectado · analizando…';
-    $('gpSub').textContent = `Salto de +${e.salto.toFixed(0)} mg sobre la base de ${e.Bm.toFixed(0)} mg. Veredicto a los 3 s.`; barras(null, $('gpBars')); return; }
+    $('gpSub').textContent = `Salto de +${e.salto.toFixed(0)} mg sobre la base de ${e.Bm.toFixed(0)} mg · llevamos ${seg(Date.now() - e.t0)} · veredicto a los 3 s.`; barras(null, $('gpBars')); return; }
   $('gpIco').textContent = e.rec ? '🔨' : '?'; $('gpIco').className = 'gp-ico';
   $('gpIco').style.color = e.rec ? CLASES[e.k].c : '';
   $('gpTit').textContent = nombre(e.k, e.rec) + (e.rec ? ' · ' + pct(e.p[e.k]) : '');
-  $('gpSub').textContent = (e.estado === 'fin' ? 'Golpe terminado' : 'Golpe en curso') + ` · ${e.n} ventana(s) de 3 s · máx. ${e.vmax.toFixed(0)} mg` + (e.corto ? ' · golpe corto (baja confianza)' : '');
+  $('gpSub').textContent = (e.estado === 'fin' ? `Golpe terminado · duró ${seg(e.buf.at(-1).ts - e.t0)}` : `Golpe en curso · ${seg(Date.now() - e.t0)}`) + ` · ${e.n} ventana(s) de 3 s · máx. ${e.vmax.toFixed(0)} mg` + (e.corto ? ' · golpe corto (baja confianza)' : '');
   $('gpExp').textContent = e.rec ? CLASES[e.k].d : 'La vibración no se parece a ninguno de los patrones entrenados. Si es un golpe real de este motor, grábelo y reentrene.';
   barras(e.p, $('gpBars'));
 }
@@ -213,22 +213,36 @@ function pintarHist() {
   $('gpTb').innerHTML = HIST.length ? HIST.map(e => `<tr><td>${hora(e.t0)}</td><td>+${e.salto.toFixed(0)} mg</td><td>${e.dur}</td><td>${e.primero ? chip(e.primero.k, e.primero.rec) : '—'}</td><td>${chip(e.k, e.rec)}</td><td>${e.rec ? pct(e.p[e.k]) : '—'}</td></tr>`).join('')
     : '<tr><td colspan="6" style="opacity:.6">Ninguno todavía.</td></tr>';
 }
+/* ---- mensaje en pantalla durante el golpe: tiempo transcurrido, etapa de la clasificación y clase ---- */
 let tt;
-function toast(e, fase) {
+const seg = ms => (ms / 1000).toFixed(1).replace('.', ',') + ' s';
+function aviso(html, color, ms) {
   let el = $('gpToast'); if (!el) { el = document.createElement('div'); el.id = 'gpToast'; document.body.appendChild(el); el.onclick = () => { el.remove(); btn.click(); }; }
-  el.style.background = e.rec ? CLASES[e.k].c : '#5b6570';
-  el.innerHTML = `🔨 ${nombre(e.k, e.rec)}${e.rec ? ' · ' + pct(e.p[e.k]) : ''}<small>${fase === 'fin' ? 'Resultado del golpe completo' : 'Primeros 3 s tras el cambio brusco'} · toque para ver detalle</small>`;
-  clearTimeout(tt); tt = setTimeout(() => el.remove(), 7000);
+  el.style.background = color; el.innerHTML = html;
+  clearTimeout(tt); tt = setTimeout(() => el.remove(), ms);
+}
+const barra = p => `<div style="height:5px;border-radius:3px;background:rgba(255,255,255,.3);margin-top:6px"><i style="display:block;height:100%;width:${Math.round(Math.min(1, p) * 100)}%;background:#fff;border-radius:3px"></i></div>`;
+function msgVivo() {                                  // se refresca cada 250 ms mientras dura el golpe
+  const e = det.evento; if (!e) return;
+  const t = Math.max(0, Date.now() - e.t0);
+  if (!e.n) aviso(`⚡ Golpe en curso · <b>${seg(t)}</b><small>Etapa 1 de 2 · analizando los primeros 3 s (faltan ${seg(Math.max(0, 3000 - t))}) · toque para ver detalle</small>${barra(t / 3000)}`, '#d98a00', 2000);
+  else aviso(`🔨 ${nombre(e.k, e.rec)}${e.rec ? ' · ' + pct(e.p[e.k]) : ''} · <b>${seg(t)}</b><small>Etapa 2 de 2 · golpe completo en curso · primeros 3 s: ${nombre(e.primero.k, e.primero.rec)} · toque para ver detalle</small>`, e.rec ? CLASES[e.k].c : '#5b6570', 2000);
+}
+function avisoFin(e) {
+  const d = Math.max(0, e.buf.at(-1).ts - e.t0);
+  aviso(`✔ Golpe terminado · duró <b>${seg(d)}</b><small>${e.primero ? 'Primeros 3 s: ' + nombre(e.primero.k, e.primero.rec) + ' → ' : ''}Golpe completo: ${nombre(e.k, e.rec)}${e.rec ? ' (' + pct(e.p[e.k]) + ')' : ''}${e.corto ? ' · golpe corto (menos de 3 s): baja confianza' : ''} · toque para ver detalle</small>`, e.rec ? CLASES[e.k].c : '#5b6570', 9000);
 }
 const det = crearDetector(() => MOD, (tipo, e) => {
   pintarActual(e);
-  if (tipo === 'veredicto') { toast(e, tipo); window.Voz?.hablar?.(e.rec ? `Golpe detectado: ${CLASES[e.k].n.replace('Golpe ', '')}` : 'Golpe detectado, patrón no reconocido', 'warn'); }
+  if (tipo === 'inicio') msgVivo();
+  if (tipo === 'veredicto') { msgVivo(); window.Voz?.hablar?.(e.rec ? `Golpe detectado: ${CLASES[e.k].n.replace('Golpe ', '')}` : 'Golpe detectado, patrón no reconocido', 'warn'); }
   if (tipo === 'fin') {
     const s = Math.max(0, Math.round((e.buf.at(-1).ts - e.t0) / 1000));
+    avisoFin(e);
     HIST.unshift({ ...e, buf: null, dur: s + ' s' }); if (HIST.length > 200) HIST.pop(); pintarHist();
-    if (e.primero && (e.primero.k !== e.k || e.primero.rec !== e.rec)) toast(e, 'fin');
   }
 });
+setInterval(() => { if (det.activo) { msgVivo(); if (!aside.hidden) pintarActual(det.evento); } }, 250);
 
 window.Golpes = { muestra: r => det.muestra(r), reiniciar: () => { det.reiniciar(); pintarActual(null); }, historial: HIST };
 
