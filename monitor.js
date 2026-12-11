@@ -15,7 +15,7 @@ const MAX_ROWS = 300000;               // ~8 h a 10 muestras/s
 const ESTADOS_FW = ['Calibrando','En reposo','Sin referencia','Fase incierta','Motor normal (estimado)',
   'Posible desalineación','Tomando referencia','Revisar corriente','Sin ADXL345'];
 const FASES = ['Indeterminada','Estrella (Y)','Delta (Δ)'];
-const DEF = {vibMed:10, vibAlt:25, axial:'X', ratio:0.5, tWarn:60, tHigh:75, tCrit:90, iNom:2, iZona:0.10, sound:false};
+const DEF = {vibMed:10, vibAlt:25, axial:'X', ratio:0.5, tWarn:60, tHigh:75, tCrit:90, iNom:2, iZona:0.10, salto:30, hold:10, sound:false};
 // Zona muerta de corriente: por debajo de este valor el motor se considera apagado y se muestra 0 A
 // (elimina el residuo del lazo 4-20 mA en reposo). El valor medido sin corte se conserva en la descarga CSV.
 const corteI = v => fin(v) && v < (fin(cfg.iZona) ? cfg.iZona : DEF.iZona) ? 0 : v;
@@ -76,18 +76,24 @@ function ingest(s){
     st.vibEma = st.vibEma == null ? mag : st.vibEma + 0.3 * (mag - st.vibEma);
     xyz.forEach((v,i) => st.ax[i] = st.ax[i] == null ? v : st.ax[i] + 0.2 * (v - st.ax[i]));
   }
-  // Desalineación: vibración axial predominante sobre la radial (criterio clásico de diagnóstico)
-  // o aviso del firmware (estado 5). Histéresis para evitar parpadeo.
+  // Relación axial/radial: solo informativa (ya no dispara la alarma por sí sola).
   const ai = 'XYZ'.indexOf(cfg.axial);
   let ratio = null;
   if (fin(mag) && st.ax.every(fin)) {
     const radial = Math.max(...st.ax.filter((_,i) => i !== ai));
     ratio = st.ax[ai] / Math.max(radial, 0.5);
   }
-  const cond = (fin(ratio) && st.vibEma >= cfg.vibMed && ratio >= cfg.ratio) || s.estado === 5;
-  st.misCnt = cond ? Math.min(st.misCnt + 1, 15) : Math.max(st.misCnt - 1, 0);
-  if (!st.mis && st.misCnt >= 10) st.mis = true;
-  else if (st.mis && st.misCnt === 0) st.mis = false;
+  // «Eje desalineado» SOLO ante un movimiento brusco: un salto repentino de la vibración respecto de su nivel
+  // reciente (línea base lenta, τ ≈ 3 s). Una vibración alta pero sostenida, o una subida gradual, no la activa.
+  // El aviso del firmware (estado 5) tampoco la activa: indica vibración sostenida, no un golpe.
+  if (fin(mag)) {
+    const dt = st.mT ? Math.min(2000, now - st.mT) : 100; st.mT = now;
+    if (st.mBase == null) st.mBase = mag;
+    const salto = mag - st.mBase;
+    if (salto >= cfg.salto) { st.brusco = now; st.bruscoMag = Math.max(salto, now - st.bruscoT < 3000 ? st.bruscoMag : 0); st.bruscoT = now; }
+    st.mBase += (mag - st.mBase) * (1 - Math.exp(-dt / 3000));
+  }
+  st.mis = now - st.brusco < cfg.hold * 1000;
 
   if (fin(s.I)) st.peak = Math.max(st.peak ?? 0, s.I);
   if (fin(s.T)) st.tmax = Math.max(st.tmax ?? -Infinity, s.T);
@@ -153,9 +159,9 @@ function transitions(r){
   }
   if (r.mis !== L.mis) {
     if (r.mis) logEvent('Eje', 'Desalineado', 'alarm',
-      `Eje desalineado — vibración axial (${cfg.axial}) predominante` + (fin(r.ratio) ? `, relación ${r.ratio.toFixed(2)}` : '') +
-      (r.estado === 5 ? ' · confirmado por firmware' : ''));
-    else logEvent('Eje', 'Alineado', 'ok', 'Alineación normalizada');
+      `Movimiento brusco detectado (salto de +${fin(st.bruscoMag) ? st.bruscoMag.toFixed(0) : '?'} mg): posible desalineación o golpe en el eje` +
+      (fin(r.ratio) ? ` · relación axial/radial ${r.ratio.toFixed(2)}` : ''));
+    else logEvent('Eje', 'Alineado', 'ok', 'Sin movimientos bruscos recientes: aviso de eje desalineado cancelado');
     L.mis = r.mis;
   }
 }
@@ -834,6 +840,7 @@ function simStep(){
   sim.t += 100; sim.seq++;
   const key = sim.scen === 'auto' ? AUTO[Math.floor(sim.t / 20000) % AUTO.length] : sim.scen;
   const P = SCEN[key];
+  if (key !== sim.keyPrev) { sim.keyPrev = key; if (key === 'desalineacion') sim.golpe = sim.t + 1500; }   // al entrar al escenario: un golpe
   $('scenNow').textContent = sim.scen === 'auto' ? `Fase actual: ${P.txt}` : '';
   sim.T += (P.T - sim.T) * (key === 'calentamiento' ? 0.012 : 0.006) + gauss() * 0.04;
   // corriente cada 2 ms con arranque directo: pico ≈ 6 × régimen que decae (τ ≈ 160 ms)
@@ -852,6 +859,7 @@ function simStep(){
   const I = lote.reduce((a, b) => a + b, 0) / lote.length;
   sim.v = sim.v.map((v,i) => v + (P.v[i] - v) * 0.1);
   const xyz = sim.v.map(v => v > 0.05 ? Math.max(0, v * (1 + 0.12 * gauss())) : 0);
+  if (sim.t < (sim.golpe || 0)) { xyz[0] += 70 * (1 + 0.1 * gauss()); xyz[1] += 28; xyz[2] += 12; }   // movimiento brusco simulado
   sim.peak = Math.max(sim.peak, I);
   ingest({origen:'SIMULADO', sess:'demo', seq:sim.seq, t:sim.t, x:xyz[0], y:xyz[1], z:xyz[2],
     I, Ipk:sim.peak, unit:'A', T:sim.T, V:(4 + 16 * I / 25) * 119 / 1000,
@@ -861,6 +869,7 @@ function simStep(){
 /* ---------- modo ---------- */
 function resetFilters(){
   st.vibEma = null; st.ax = [null,null,null]; st.misCnt = 0; st.mis = false;
+  st.mBase = null; st.mT = 0; st.brusco = -Infinity; st.bruscoT = -Infinity; st.bruscoMag = NaN;
   st.lv = {vib:null, temp:null, cur:null, mis:false}; st.peak = null; st.tmax = null;
   st.zc = {baja:0, media:0, alta:0}; st.vmaxS = 0; st.misN = 0; st.misPrev = false;
 }
@@ -878,6 +887,7 @@ document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => st.mode 
 $('scenario').onchange = e => { sim.scen = e.target.value; if (sim.scen !== 'auto') { sim.t = 0; sim.forzarParo = 800; } };
 
 $('simArranque').onclick = () => { sim.forzarParo = sim.t + 1200; };   // parada de 1,2 s y nuevo arranque
+$('simGolpe').onclick = () => { sim.golpe = sim.t + 1500; };           // movimiento brusco de 1,5 s
 
 /* ---------- controles de la onda de corriente ---------- */
 document.querySelectorAll('[data-iv]').forEach(b => b.onclick = () => {
@@ -949,8 +959,10 @@ form.addEventListener('change', () => {
     next[k] = i.type === 'checkbox' ? i.checked : i.tagName === 'SELECT' ? i.value : Number(i.value);
   });
   const msg = $('cfgMsg');
-  const nums = ['vibMed','vibAlt','ratio','tWarn','tHigh','tCrit','iNom','iZona'];
+  const nums = ['vibMed','vibAlt','ratio','tWarn','tHigh','tCrit','iNom','iZona','salto','hold'];
   let err = nums.some(k => !fin(next[k])) ? 'Complete todos los campos numéricos.' :
+    !(next.salto >= 1) ? 'El salto mínimo de movimiento brusco debe ser de al menos 1 mg.' :
+    !(next.hold >= 1 && next.hold <= 120) ? 'El tiempo de aviso debe estar entre 1 y 120 s.' :
     !(next.iZona >= 0 && next.iZona <= 2) ? 'La zona muerta de corriente debe estar entre 0 y 2 A.' :
     !(next.vibMed > 0 && next.vibMed < next.vibAlt) ? 'La vibración media debe ser mayor que 0 y menor que la alta.' :
     !(next.tWarn < next.tHigh && next.tHigh < next.tCrit) ? 'Las temperaturas deben cumplir: precaución < alta < crítica.' :

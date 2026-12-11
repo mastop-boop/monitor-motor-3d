@@ -63,8 +63,8 @@ window.Voz = (() => {
       ? `Alerta. Vibración alta en el motor: ${num(r.vf)} miligramos. Sugiero inspeccionar el anclaje, los rodamientos y el balanceo.`
       : `Atención, señor. La vibración subió a nivel medio: ${num(r.vf)} miligramos. Vigilaré la tendencia.`;
     else if (variable === 'Eje') t = nivel === 'Desalineado'
-      ? 'Alerta. He detectado desalineación del eje: la vibración axial predomina sobre la radial. Recomiendo revisar el acople.'
-      : 'La alineación del eje se ha normalizado.';
+      ? 'Alerta. He detectado un movimiento brusco: posible desalineación o golpe en el eje. Recomiendo revisar el acople.'
+      : 'Sin movimientos bruscos recientes. Aviso de eje cancelado.';
     else if (variable === 'Temperatura') t = nivel === 'Crítica'
       ? `Alerta crítica. El bobinado alcanzó ${num(r.T)} grados. Recomiendo detener el motor de inmediato.`
       : nivel === 'Alta' ? `Alerta. Temperatura alta en el bobinado: ${num(r.T)} grados. Reduzca la carga y verifique la ventilación.`
