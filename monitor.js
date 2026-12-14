@@ -859,12 +859,13 @@ function simStep(){
   W.ultLote = performance.now(); onLote(sim.t - 100, 2, lote);
   const I = lote.reduce((a, b) => a + b, 0) / lote.length;
   sim.v = sim.v.map((v,i) => v + (P.v[i] - v) * 0.1);
-  const xyz = sim.v.map(v => v > 0.05 ? Math.max(0, v * (1 + 0.12 * gauss())) : 0);
-  if (sim.t < (sim.golpe || 0)) { xyz[0] += 70 * (1 + 0.1 * gauss()); xyz[1] += 28; xyz[2] += 12; }   // movimiento brusco simulado
+  const gp = window.Golpes?.paso?.();                // golpe por tipo (golpes.js): reproduce una grabación real
+  const xyz = gp ? gp.xyz : sim.v.map(v => v > 0.05 ? Math.max(0, v * (1 + 0.12 * gauss())) : 0);
+  if (!gp && sim.t < (sim.golpe || 0)) { xyz[0] += 70 * (1 + 0.1 * gauss()); xyz[1] += 28; xyz[2] += 12; }   // movimiento brusco simulado
   sim.peak = Math.max(sim.peak, I);
   ingest({origen:'SIMULADO', sess:'demo', seq:sim.seq, t:sim.t, x:xyz[0], y:xyz[1], z:xyz[2],
     I, Ipk:sim.peak, unit:'A', T:sim.T, V:(4 + 16 * I / 25) * 119 / 1000,
-    ang:[gauss()*0.2, gauss()*0.2, gauss()*0.2], fase: I > 0.1 ? 1 : 0, estado: I > 0.1 ? P.est : 1});
+    ang: gp ? gp.ang : [gauss()*0.2, gauss()*0.2, gauss()*0.2], fase: I > 0.1 ? 1 : 0, estado: I > 0.1 ? P.est : 1});
 }
 
 /* ---------- modo ---------- */
