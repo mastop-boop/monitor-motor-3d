@@ -234,16 +234,24 @@ function aviso(html, color, ms) {
   clearTimeout(tt); tt = setTimeout(() => el.remove(), ms);
 }
 const rayita = p => `<div style="height:5px;border-radius:3px;background:rgba(255,255,255,.3);margin-top:6px"><i style="display:block;height:100%;width:${Math.round(Math.min(1, p) * 100)}%;background:#fff;border-radius:3px"></i></div>`;
+const ruedita = () => '◐◓◑◒'[Math.floor(Date.now() / 250) % 4];
+function msgEspera() {                                // tipo elegido, todavía sin golpe medido
+  if (!ETQ || ETQ.ev || det.activo) return;
+  aviso(`${ruedita()} Procesando… <b>${CLASES[KS.indexOf(ETQ.k)].n}</b><small>Golpee el motor ahora · el resultado aparece 3 s después del golpe</small>`, '#d98a00', 2000);
+}
 function msgVivo() {
   const e = det.evento; if (!e) return;
   const t = Math.max(0, Date.now() - e.t0);
-  if (!e.n) aviso(`⚡ Golpe en curso · <b>${seg(t)}</b><small>Etapa 1 de 2 · analizando los primeros 3 s (faltan ${seg(Math.max(0, 3000 - t))})</small>${rayita(t / 3000)}`, '#d98a00', 2000);
-  else aviso(`🔨 ${nombre(e.k, e.rec)}${e.rec ? ' · ' + pct(e.p[e.k]) : ''} · <b>${seg(t)}</b><small>Etapa 2 de 2 · golpe completo en curso · primeros 3 s: ${nombre(e.primero.k, e.primero.rec)}</small>`, e.rec ? CLASES[e.k].c : '#5b6570', 2000);
+  if (!e.n) aviso(`${ruedita()} Procesando… <b>${seg(t)}</b>${e.real != null ? ' · ' + CLASES[KS.indexOf(e.real)].n : ''}<small>Analizando la vibración del golpe · resultado en ${seg(Math.max(0, 3000 - t))}</small>${rayita(t / 3000)}`, '#d98a00', 2000);
+  else {
+    const coincide = e.real == null ? '' : e.rec && e.k === KS.indexOf(e.real) ? ' · ✓ coincide con el tipo elegido' : ' · ✗ se eligió: ' + CLASES[KS.indexOf(e.real)].n;
+    aviso(`✔ Resultado: <b>${nombre(e.k, e.rec)}</b>${e.rec ? ' · ' + pct(e.p[e.k]) : ''}<small>Medido en los primeros 3 s${coincide} · golpe en curso ${seg(t)}</small>`, e.rec ? CLASES[e.k].c : '#5b6570', 2000);
+  }
 }
 function avisoFin(e) {
   const d = e.durMs ?? Math.max(0, e.buf.at(-1).ts - e.t0);
   const anuncio = e.real != null ? `<small>${e.acierto ? '✓ Coincide con el golpe anunciado' : '✗ Usted anunció: ' + CLASES[KS.indexOf(e.real)].n} · guardado para reentrenar</small>` : '';
-  aviso(`✔ Golpe terminado · duró <b>${seg(d)}</b>${e.remoto ? ' <small>(detectado en otra pantalla)</small>' : ''}<small>${e.primero ? 'Primeros 3 s: ' + nombre(e.primero.k, e.primero.rec) + ' → ' : ''}Golpe completo: ${nombre(e.k, e.rec)}${e.rec ? ' (' + pct(e.p[e.k]) + ')' : ''}${e.corto ? ' · golpe corto: baja confianza' : ''}</small>${anuncio}`, e.rec ? CLASES[e.k].c : '#5b6570', 9000);
+  aviso(`✔ Golpe terminado · duró <b>${seg(d)}</b><small>${e.primero ? 'Primeros 3 s: ' + nombre(e.primero.k, e.primero.rec) + ' → ' : ''}Golpe completo: ${nombre(e.k, e.rec)}${e.rec ? ' (' + pct(e.p[e.k]) + ')' : ''}${e.corto ? ' · golpe corto: baja confianza' : ''}</small>${anuncio}`, e.rec ? CLASES[e.k].c : '#5b6570', 9000);
 }
 const det = crearDetector(() => MOD, (tipo, e) => {
   if (tipo === 'inicio' && ETQ && !ETQ.ev && !REP) { ETQ.ev = e; e.real = ETQ.k; pintarSim(); }
@@ -284,7 +292,7 @@ function resultadoRemoto(m) {
   HIST.unshift(reg); if (HIST.length > 200) HIST.pop(); pintarHist(); pintarActual(reg); avisoFin(reg);
 }
 
-setInterval(() => { if (det.activo) msgVivo(); }, 250);
+setInterval(() => { if (det.activo) msgVivo(); else if (!enDemo()) msgEspera(); }, 250);
 
 /* ---------- sincronización entre dispositivos (MQTT, mismo broker que el tablero) ----------
    Al pulsar Q W E R en un dispositivo, todas las pantallas abiertas muestran lo mismo (mismo tipo y porcentaje). */
@@ -369,8 +377,7 @@ function simular(k, remoto) {
   if (!enDemo) {                                            // en vivo: avisar qué golpe se va a dar
     if (remoto && ETQ?.k === k && !ETQ.ev) return;          // anuncio repetido que llega de otra pantalla: no lo cancela
     ETQ = !remoto && ETQ?.k === k ? null : { k, t: Date.now() }; pintarSim(); pintarActual(null);
-    if (ETQ) aviso(`🎯 Golpe anunciado: <b>${CLASES[KS.indexOf(k)].n}</b>${remoto ? ' <small>(desde otra pantalla)</small>' : ''}<small>Golpee el motor ahora: se comparará con lo que detecte el sensor.</small>`, CLASES[KS.indexOf(k)].c, 8000);
-    else $('gpToast')?.remove();
+    if (ETQ) msgEspera(); else $('gpToast')?.remove();
     return;
   }
   det.terminar('nuevo golpe simulado'); pintarActual(null);
