@@ -9,6 +9,7 @@ const $ = id => document.getElementById(id);
 const fin = Number.isFinite;
 const TOPIC = 'uni-lab/e7b914ca52/adxl345';
 const TOPIC_I = TOPIC + '/corriente';
+const TOPIC_C = TOPIC + '/config';       // umbrales compartidos por todas las pantallas (mensaje retenido)
 // Broker público HiveMQ (el de Mosquitto dejó de aceptar WebSocket). Debe coincidir con setServer() del firmware.
 const BROKER = 'wss://broker.hivemq.com:8884/mqtt';
 const MAX_ROWS = 300000;               // ~8 h a 10 muestras/s
@@ -780,11 +781,13 @@ function mqttConnect(){
       if (p + size > a.length) { pending = a.slice(start); return; }
       const d = a.subarray(p, p + size); p += size;
       const type = hd >> 4;
-      if (type === 2) { if (d[1] !== 0) { sock.close(); return; } sock.send(packet(130, [0, 1, ...field(TOPIC), 0, ...field(TOPIC_I), 0])); }
-      if (type === 9) { if (d[2] === 128) { sock.close(); return; } subscribed = true; setConn('Esperando al ESP32…', 'warn'); }
-      if (type === 3 && !(hd & 1)) {
+      if (type === 2) { if (d[1] !== 0) { sock.close(); return; } sock.send(packet(130, [0, 1, ...field(TOPIC), 0, ...field(TOPIC_I), 0, ...field(TOPIC_C), 0])); }
+      if (type === 9) { if (d[2] === 128) { sock.close(); return; } subscribed = true; setConn('Esperando al ESP32…', 'warn');
+        clearTimeout(cfgSync.tm); cfgSync.tm = setTimeout(() => { if (!cfgSync.visto && store.get('mc-cfg')) publicarCfg(); }, 4000); }
+      if (type === 3) {
         const n = (d[0] << 8) + d[1], tp = dec.decode(d.subarray(2, 2 + n)), txt = dec.decode(d.subarray(2 + n));
-        if (tp === TOPIC) parseMsg(txt); else if (tp === TOPIC_I) parseLote(txt);
+        if (tp === TOPIC_C) recibirCfg(txt);                              // retenido: llega también al abrir la página
+        else if (!(hd & 1)) { if (tp === TOPIC) parseMsg(txt); else if (tp === TOPIC_I) parseLote(txt); }
       }
     }
     pending = new Uint8Array(0);
@@ -792,6 +795,29 @@ function mqttConnect(){
   sock.onerror = () => sock.close();
   sock.onclose = () => { if (ws !== sock) return; subscribed = false; ws = null;
     if (wsWanted) { setConn('Broker desconectado · reintentando…', 'warn'); setTimeout(() => wsWanted && !ws && mqttConnect(), 3000); } };
+}
+/* Umbrales iguales en todas las pantallas (PC, celular…): al guardarlos se publican como mensaje retenido y
+   cada pantalla que se abra después los recibe. El aviso por voz (sound) sigue siendo de cada dispositivo. */
+const cfgSync = { id: Math.random().toString(16).slice(2, 10), visto: false, tm: 0 };
+const CFG_NUM = ['vibMed','vibAlt','ratio','tWarn','tHigh','tCrit','iNom','iZona','salto','hold'];
+function cfgValida(c){
+  return CFG_NUM.every(k => fin(c[k])) && 'XYZ'.includes(c.axial) && c.axial.length === 1 && c.salto >= 1 && c.hold >= 1 && c.hold <= 120 &&
+    c.iZona >= 0 && c.iZona <= 2 && c.vibMed > 0 && c.vibMed < c.vibAlt && c.tWarn < c.tHigh && c.tHigh < c.tCrit && c.ratio > 0 && c.iNom > 0;
+}
+function publicarCfg(){
+  if (ws?.readyState !== 1 || !subscribed) return;
+  const {sound, ...comun} = cfg;
+  ws.send(packet(49, [...field(TOPIC_C), ...enc.encode(JSON.stringify({id: cfgSync.id, t: Date.now(), cfg: comun}))]));
+}
+function recibirCfg(txt){
+  let m; try { m = JSON.parse(txt); } catch { return; }
+  cfgSync.visto = true;
+  if (!m || m.id === cfgSync.id || !m.cfg) return;
+  const next = {...cfg}; CFG_NUM.forEach(k => { if (k in m.cfg) next[k] = Number(m.cfg[k]); }); if (typeof m.cfg.axial === 'string') next.axial = m.cfg.axial;
+  if (!cfgValida(next) || CFG_NUM.every(k => next[k] === cfg[k]) && next.axial === cfg.axial) return;
+  cfg = next; store.set('mc-cfg', JSON.stringify(cfg)); fillCfg();
+  st.lv = {vib:null, temp:null, cur:null, mis:st.mis}; buildThermo(); buildScale(); if (rows.length) updateUI(rows.at(-1)); dirty = true;
+  $('cfgMsg').textContent = 'Umbrales recibidos de otra pantalla: todas usan los mismos valores.'; $('cfgMsg').className = 'note ok';
 }
 function mqttStop(){ wsWanted = false; const s = ws; ws = null; if (s) try { s.close(); } catch {} }
 setInterval(() => { if (ws?.readyState === 1) ws.send(packet(192, [])); }, 12000);
@@ -971,12 +997,12 @@ form.addEventListener('change', () => {
     !(next.tWarn < next.tHigh && next.tHigh < next.tCrit) ? 'Las temperaturas deben cumplir: precaución < alta < crítica.' :
     !(next.ratio > 0) ? 'La relación axial/radial debe ser mayor que 0.' : '';
   if (err) { msg.textContent = err; msg.className = 'note err'; return; }
-  cfg = next; store.set('mc-cfg', JSON.stringify(cfg));
-  msg.textContent = 'Umbrales aplicados y guardados en este navegador.'; msg.className = 'note';
+  cfg = next; store.set('mc-cfg', JSON.stringify(cfg)); publicarCfg();
+  msg.textContent = 'Umbrales aplicados y compartidos con las demás pantallas.'; msg.className = 'note';
   st.lv = {vib:null, temp:null, cur:null, mis:st.mis};
   buildThermo(); buildScale(); if (rows.length) updateUI(rows.at(-1)); dirty = true;
 });
-$('cfgReset').onclick = () => { cfg = {...DEF}; store.set('mc-cfg', JSON.stringify(cfg)); fillCfg(); buildThermo(); buildScale(); dirty = true;
+$('cfgReset').onclick = () => { cfg = {...DEF, sound: cfg.sound}; store.set('mc-cfg', JSON.stringify(cfg)); publicarCfg(); fillCfg(); buildThermo(); buildScale(); dirty = true;
   $('cfgMsg').textContent = 'Umbrales restablecidos a los valores de referencia.'; $('cfgMsg').className = 'note'; };
 
 /* Calibrar con el motor actual: toma 15 s de vibración en marcha normal y fija los umbrales a partir de ella.
@@ -1000,7 +1026,7 @@ $('calVib').onclick = () => {
       msg.className = 'note err'; return;
     }
     cfg = {...cfg, vibMed: r5(1.6 * p95), vibAlt: r5(2.5 * p95), salto: Math.max(30, r5(p95))};
-    store.set('mc-cfg', JSON.stringify(cfg)); fillCfg();
+    store.set('mc-cfg', JSON.stringify(cfg)); publicarCfg(); fillCfg();
     st.lv = {vib:null, temp:null, cur:null, mis:st.mis}; buildScale(); if (rows.length) updateUI(rows.at(-1)); dirty = true;
     msg.textContent = `Calibrado con ${vals.length} lecturas: vibración normal ≈ ${p95.toFixed(0)} mg → Media desde ${cfg.vibMed} mg, Alta desde ${cfg.vibAlt} mg, movimiento brusco desde un salto de ${cfg.salto} mg.`;
     msg.className = 'note ok';

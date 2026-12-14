@@ -32,8 +32,9 @@ function rasgos(w, B) {
   let dv = 0; for (let i = 1; i < n; i++) dv += Math.abs(V[i] - V[i - 1]); dv /= (n - 1);
   const e = [mx - B[0], my - B[1], mz - B[2]].map(v => Math.max(v, 1)), es = e[0] + e[1] + e[2];
   const ia = k => m(w.map(s => Math.abs(fin(s.a?.[k]) ? s.a[k] : 0)));
-  return [mx / my, mz / Math.hypot(mx, my), dv / mv, Math.max(...V) / mv, ia(0), ia(1), ia(2),
-    e[0] / es, e[1] / es, e[2] / es, sd(X) / mx, sd(Y) / my, sd(Z) / mz];
+  const q = v => Math.max(v, 1);                     // evita dividir entre 0 cuando un eje está en reposo (0 mg)
+  return [mx / q(my), mz / q(Math.hypot(mx, my)), dv / q(mv), Math.max(...V) / q(mv), ia(0), ia(1), ia(2),
+    e[0] / es, e[1] / es, e[2] / es, sd(X) / q(mx), sd(Y) / q(my), sd(Z) / q(mz)];
 }
 function clasificar(f, M) {
   const L = M.mu.map((mu, c) => { let s = 0, z2 = 0; mu.forEach((u, j) => { const sd = M.sd[c][j] + 1e-3, z = (f[j] - u) / sd; z2 += z * z; s += -z * z / 2 - Math.log(sd); }); return { s, z2: z2 / mu.length }; });
@@ -64,16 +65,19 @@ function crearDetector(getModelo, alEvento) {
     get activo() { return !!ev; }, get base() { return base; }, get evento() { return ev; },
     muestra(r) {
       if (![r.x, r.y, r.z].every(fin)) return;
-      const s = { x: r.x, y: r.y, z: r.z, m: Math.hypot(r.x, r.y, r.z), a: r.ang || [null, null, null], ts: r.ts ?? Date.now() };
+      const s = { x: r.x, y: r.y, z: r.z, m: Math.hypot(r.x, r.y, r.z), a: r.ang || [null, null, null], ts: r.ts ?? Date.now(), q: r.tms ?? null, I: r.I };
       H.push(s); if (H.length > 80) H.shift();
       if (!ev) {
         if (H.length < PRE + 2) return;
         const prev = H.slice(-PRE - 2, -2);
         if (!base) base = { x: media(prev, 'x'), y: media(prev, 'y'), z: media(prev, 'z'), m: media(prev, 'm') };
-        if (base.m < 1) { base = null; return; }                       // motor parado / sin señal
+        // Con el motor quieto el firmware envía 0 mg: la base queda en 0 y un golpe se detecta igual (salto ≥ SALTO_MIN).
+        // Arranque o parada del motor (la corriente cambia > 0,3 A en 3 s): no es un golpe, la base sigue a la vibración.
+        const I0 = H[Math.max(0, H.length - 30)].I;
+        if (fin(s.I) && fin(I0) && Math.abs(s.I - I0) > 0.3) { arriba = 0; base = { x: s.x, y: s.y, z: s.z, m: s.m }; return; }
         arriba = s.m > base.m * (arriba ? CONFIRMA : SUBE) && s.m - base.m >= SALTO_MIN ? arriba + 1 : 0;
         if (arriba >= 2) {                                                // CAMBIO BRUSCO confirmado: inicio del golpe
-          ev = { t0: H[H.length - 2].ts, B: [base.x, base.y, base.z], Bm: base.m, salto: s.m - base.m, buf: H.slice(-2),
+          ev = { t0: H[H.length - 2].ts, q0: H[H.length - 2].q, B: [base.x, base.y, base.z], Bm: base.m, salto: s.m - base.m, buf: H.slice(-2),
                  votos: [0, 0, 0, 0], n: 0, noRec: 0, p: null, k: -1, estado: 'inicio', vmax: Math.max(s.m, H[H.length - 2].m) };
           alEvento('inicio', ev);
         } else if (!arriba) {                                            // sin golpe: la base sigue al motor (τ ≈ 5 s)
@@ -88,7 +92,7 @@ function crearDetector(getModelo, alEvento) {
         if (ev.n === 1) { ev.estado = 'veredicto'; ev.primero = { k: r.k, p: r.p, rec: r.rec }; alEvento('veredicto', ev); }
         else alEvento('actualiza', ev);
       }
-      if (L >= 20 && mediana(ev.buf.slice(-20).map(q => q.m)) < ev.Bm * BAJA) cerrar('vibración de vuelta a la base');
+      if (L >= 20 && mediana(ev.buf.slice(-20).map(q => q.m)) < Math.max(ev.Bm * BAJA, ev.Bm + SALTO_MIN / 2)) cerrar('vibración de vuelta a la base');
       else if (L >= DMAX) cerrar('duración máxima (2 min)');
     }
   };
@@ -237,9 +241,9 @@ function msgVivo() {
   else aviso(`🔨 ${nombre(e.k, e.rec)}${e.rec ? ' · ' + pct(e.p[e.k]) : ''} · <b>${seg(t)}</b><small>Etapa 2 de 2 · golpe completo en curso · primeros 3 s: ${nombre(e.primero.k, e.primero.rec)}</small>`, e.rec ? CLASES[e.k].c : '#5b6570', 2000);
 }
 function avisoFin(e) {
-  const d = Math.max(0, e.buf.at(-1).ts - e.t0);
+  const d = e.durMs ?? Math.max(0, e.buf.at(-1).ts - e.t0);
   const anuncio = e.real != null ? `<small>${e.acierto ? '✓ Coincide con el golpe anunciado' : '✗ Usted anunció: ' + CLASES[KS.indexOf(e.real)].n} · guardado para reentrenar</small>` : '';
-  aviso(`✔ Golpe terminado · duró <b>${seg(d)}</b><small>${e.primero ? 'Primeros 3 s: ' + nombre(e.primero.k, e.primero.rec) + ' → ' : ''}Golpe completo: ${nombre(e.k, e.rec)}${e.rec ? ' (' + pct(e.p[e.k]) + ')' : ''}${e.corto ? ' · golpe corto: baja confianza' : ''}</small>${anuncio}`, e.rec ? CLASES[e.k].c : '#5b6570', 9000);
+  aviso(`✔ Golpe terminado · duró <b>${seg(d)}</b>${e.remoto ? ' <small>(detectado en otra pantalla)</small>' : ''}<small>${e.primero ? 'Primeros 3 s: ' + nombre(e.primero.k, e.primero.rec) + ' → ' : ''}Golpe completo: ${nombre(e.k, e.rec)}${e.rec ? ' (' + pct(e.p[e.k]) + ')' : ''}${e.corto ? ' · golpe corto: baja confianza' : ''}</small>${anuncio}`, e.rec ? CLASES[e.k].c : '#5b6570', 9000);
 }
 const det = crearDetector(() => MOD, (tipo, e) => {
   if (tipo === 'inicio' && ETQ && !ETQ.ev && !REP) { ETQ.ev = e; e.real = ETQ.k; pintarSim(); }
@@ -255,21 +259,42 @@ const det = crearDetector(() => MOD, (tipo, e) => {
       if (v.length) { TR[kr].push(...v); TRn[kr].push('en vivo ' + hora(e.t0)); pintarTr(); }
       ETQ = null; pintarSim();
     }
-    const vf = e; HIST.unshift({ ...vf, buf: null, dur: s + ' s' }); if (HIST.length > 200) HIST.pop(); pintarHist();
+    const durMs = Math.max(0, e.buf.at(-1).ts - e.t0);
+    const reg = { ...e, buf: null, dur: s + ' s', durMs, demo: enDemo() };
+    const i = HIST.findIndex(h => h.remoto && mismoGolpe(h, reg)); if (i >= 0) HIST.splice(i, 1);   // ya llegó de otra pantalla: se queda el propio
+    HIST.unshift(reg); if (HIST.length > 200) HIST.pop(); pintarHist();
     avisoFin(e);
+    Sync.resultado(reg);                                     // las demás pantallas muestran el mismo golpe
   }
 });
+const enDemo = () => !!document.querySelector('[data-mode="demo"]')?.classList.contains('on');
+// mismo golpe visto por dos pantallas: en vivo se compara el reloj del ESP32 (igual para todas); en Demo, la hora
+function mismoGolpe(a, b) {
+  if (a.demo !== b.demo) return false;
+  if (fin(a.q0) && fin(b.q0)) return Math.abs(a.q0 - b.q0) < 3000;
+  return Math.abs(a.t0 - b.t0) < 8000;
+}
+function resultadoRemoto(m) {
+  if (m.demo !== enDemo()) {                                 // una pantalla en Demo y otra En vivo: no se mezclan
+    aviso(`ℹ Otra pantalla está en modo <b>${m.demo ? 'Demo' : 'En vivo'}</b><small>Su golpe (${nombre(m.k, m.rec)}) no se mezcla con esta pantalla. Ponga ambas en el mismo modo para ver lo mismo.</small>`, '#5b6570', 7000);
+    return;
+  }
+  if (det.activo || HIST.some(h => mismoGolpe(h, m))) return;   // esta pantalla ya lo está viendo / lo vio
+  const reg = { ...m, remoto: true, estado: 'fin' };
+  HIST.unshift(reg); if (HIST.length > 200) HIST.pop(); pintarHist(); pintarActual(reg); avisoFin(reg);
+}
 
 setInterval(() => { if (det.activo) msgVivo(); }, 250);
 
 /* ---------- sincronización entre dispositivos (MQTT, mismo broker que el tablero) ----------
    Al pulsar Q W E R en un dispositivo, todas las pantallas abiertas muestran lo mismo (mismo tipo y porcentaje). */
 const Sync = (() => {
-  const URL = 'wss://broker.hivemq.com:8884/mqtt', TOP = 'uni-lab/e7b914ca52/adxl345/golpes';
+  const URL = 'wss://broker.hivemq.com:8884/mqtt', TOP = 'uni-lab/e7b914ca52/adxl345/golpes', TOPM = TOP + '/modelo';   // modelo: mensaje retenido
   const ID = Math.random().toString(16).slice(2, 10), enc = new TextEncoder(), dec = new TextDecoder();
   const field = t => { const b = enc.encode(t); return [b.length >> 8, b.length & 255, ...b]; };
   const pk = (type, body) => { let n = body.length; const h = [type]; do { let k = n % 128; n = Math.floor(n / 128); h.push(k | (n ? 128 : 0)); } while (n); return Uint8Array.from([...h, ...body]); };
   let ws = null, listo = false, cola = [];
+  const ult = { k: null, t: 0 };
   function conectar() {
     let s; try { s = new WebSocket(URL, 'mqtt'); } catch { return setTimeout(conectar, 5000); }
     ws = s; listo = false; s.binaryType = 'arraybuffer';
@@ -279,9 +304,10 @@ const Sync = (() => {
       while (p < a.length) {
         const hd = a[p++]; let n = 0, m = 1, v; do { v = a[p++]; n += (v & 127) * m; m *= 128; } while (v & 128 && p < a.length);
         const d = a.subarray(p, p + n); p += n; const t = hd >> 4;
-        if (t === 2) s.send(pk(130, [0, 1, ...field(TOP), 0]));
+        if (t === 2) s.send(pk(130, [0, 1, ...field(TOP), 0, ...field(TOPM), 0]));
         if (t === 9) { listo = true; cola.forEach(x => s.send(x)); cola = []; }
-        if (t === 3) { const L = (d[0] << 8) + d[1]; recibir(dec.decode(d.subarray(2 + L + ((hd >> 1) & 3 ? 2 : 0)))); }
+        if (t === 3) { const L = (d[0] << 8) + d[1], tp = dec.decode(d.subarray(2, 2 + L)), txt = dec.decode(d.subarray(2 + L + ((hd >> 1) & 3 ? 2 : 0)));
+          if (tp === TOPM) recibirModelo(txt); else recibir(txt); }
       }
     };
     s.onerror = () => s.close();
@@ -289,13 +315,47 @@ const Sync = (() => {
   }
   function recibir(txt) {
     let m; try { m = JSON.parse(txt); } catch { return; }
-    if (!m || m.id === ID || !KS.includes(m.k)) return;   // ignora lo que envió este mismo dispositivo
+    if (!m || m.id === ID) return;                        // ignora lo que envió este mismo dispositivo
+    if (m.tipo === 'res') {                               // resultado de un golpe clasificado en otra pantalla
+      const ok = Number.isInteger(m.k) && m.k >= 0 && m.k < 4 && Array.isArray(m.p) && m.p.length === 4 && m.p.every(fin) && fin(m.t0) && fin(m.salto) && fin(m.durMs);
+      if (ok) resultadoRemoto({ k: m.k, rec: !!m.rec, p: m.p, t0: m.t0, q0: fin(m.q0) ? m.q0 : null, salto: m.salto, Bm: fin(m.Bm) ? m.Bm : 0,
+        vmax: fin(m.vmax) ? m.vmax : 0, n: fin(m.n) ? m.n : 1, corto: !!m.corto, durMs: m.durMs, dur: Math.round(m.durMs / 1000) + ' s', demo: !!m.demo,
+        primero: m.primero && Number.isInteger(m.primero.k) && m.primero.k >= 0 && m.primero.k < 4 ? { k: m.primero.k, rec: !!m.primero.rec } : null,
+        real: KS.includes(m.real) ? m.real : null, acierto: !!m.acierto });
+      return;
+    }
+    if (!KS.includes(m.k)) return;
+    if (m.az) return;                                      // pantalla con la versión anterior (modo presentación): se ignora
+    if (ult.k === m.k && Date.now() - ult.t < 2000) return; // el mismo anuncio repetido
+    ult.k = m.k; ult.t = Date.now();
+    if (!!m.demo !== enDemo()) {                          // anuncio desde una pantalla en otro modo
+      aviso(`ℹ Otra pantalla está en modo <b>${m.demo ? 'Demo' : 'En vivo'}</b><small>Pulsó «${CLASES[KS.indexOf(m.k)].n}», pero esta pantalla está en ${enDemo() ? 'Demo' : 'En vivo'}. Ponga ambas en el mismo modo para ver lo mismo.</small>`, '#5b6570', 7000);
+      return;
+    }
     simular(m.k, true);
+  }
+  function recibirModelo(txt) {                           // el mismo modelo entrenado en todas las pantallas
+    let m; try { m = JSON.parse(txt); } catch { return; }
+    if (!m || m.id === ID) return;
+    const matriz = a => Array.isArray(a) && a.length === 4 && a.every(r => Array.isArray(r) && r.length === RASGOS.length && r.every(fin));
+    if (m.fabrica) { if (MOD === FABRICA) return; MOD = FABRICA; try { localStorage.removeItem('mc-golpes-modelo'); } catch {} }
+    else if (m.mod && matriz(m.mod.mu) && matriz(m.mod.sd)) {
+      MOD = { mu: m.mod.mu, sd: m.mod.sd, ref: Array.isArray(m.mod.ref) && m.mod.ref.length === 3 && m.mod.ref.every(fin) ? m.mod.ref : FABRICA.ref,
+        origen: String(m.mod.origen || 'Personalizado').slice(0, 120) + ' · recibido de otra pantalla' };
+      try { localStorage.setItem('mc-golpes-modelo', JSON.stringify(MOD)); } catch {}
+    } else return;
+    pintarTr();
   }
   setInterval(() => { if (ws?.readyState === 1) ws.send(pk(192, [])); }, 12000);
   conectar();
-  return { enviar(k) { const x = pk(48, [...field(TOP), ...enc.encode(JSON.stringify({ id: ID, k, t: Date.now() }))]);
-    listo && ws?.readyState === 1 ? ws.send(x) : cola.push(x); } };
+  const mandar = obj => { const x = pk(48, [...field(TOP), ...enc.encode(JSON.stringify({ id: ID, t: Date.now(), ...obj }))]);
+    listo && ws?.readyState === 1 ? ws.send(x) : cola.push(x); };
+  return { enviar(k) { mandar({ k, demo: enDemo() }); },
+    modelo(M) {                                          // retenido (0x31): lo recibe también la pantalla que se abra después
+      const x = pk(49, [...field(TOPM), ...enc.encode(JSON.stringify(M ? { id: ID, mod: M } : { id: ID, fabrica: true }))]);
+      listo && ws?.readyState === 1 ? ws.send(x) : cola.push(x); },
+    resultado(e) { mandar({ tipo: 'res', k: e.k, rec: e.rec, p: e.p, t0: e.t0, q0: e.q0, salto: e.salto, Bm: e.Bm, vmax: e.vmax, n: e.n, corto: !!e.corto,
+      durMs: e.durMs, demo: e.demo, primero: e.primero && { k: e.primero.k, rec: e.primero.rec }, real: e.real ?? null, acierto: !!e.acierto }); } };
 })();
 
 /* ---------- simulador de golpes por tipo (modo Demo) ---------- */
@@ -307,8 +367,10 @@ function simular(k, remoto) {
   if (!remoto) Sync.enviar(k);               // pulsado aquí: avisar a las demás pantallas
   const enDemo = document.querySelector('[data-mode="demo"]')?.classList.contains('on');
   if (!enDemo) {                                            // en vivo: avisar qué golpe se va a dar
-    ETQ = ETQ?.k === k ? null : { k, t: Date.now() }; pintarSim();
-    $('gpToast')?.remove(); pintarActual(null);
+    if (remoto && ETQ?.k === k && !ETQ.ev) return;          // anuncio repetido que llega de otra pantalla: no lo cancela
+    ETQ = !remoto && ETQ?.k === k ? null : { k, t: Date.now() }; pintarSim(); pintarActual(null);
+    if (ETQ) aviso(`🎯 Golpe anunciado: <b>${CLASES[KS.indexOf(k)].n}</b>${remoto ? ' <small>(desde otra pantalla)</small>' : ''}<small>Golpee el motor ahora: se comparará con lo que detecte el sensor.</small>`, CLASES[KS.indexOf(k)].c, 8000);
+    else $('gpToast')?.remove();
     return;
   }
   det.terminar('nuevo golpe simulado'); pintarActual(null);
@@ -411,9 +473,10 @@ $('gpEnt').onclick = () => {
   N.sd = N.sd.map((sd, c) => TR[c].length >= 3 ? sd.map((v, j) => Math.max(v, MOD.sd[c][j] * 0.5)) : MOD.sd[c]);   // clases sin datos nuevos: se conservan
   MOD = { ...N, origen: 'Personalizado (' + TRn.map(a => a.length).reduce((a, b) => a + b, 0) + ' archivos, ' + new Date().toLocaleDateString('es-PE') + ')' };
   try { localStorage.setItem('mc-golpes-modelo', JSON.stringify(MOD)); } catch {}
-  pintarTr(); $('gpTrRes').innerHTML += '<br><b>✓ Modelo entrenado y guardado.</b>';
+  Sync.modelo(MOD);
+  pintarTr(); $('gpTrRes').innerHTML += '<br><b>✓ Modelo entrenado y guardado (también en las demás pantallas).</b>';
 };
-$('gpFab').onclick = () => { MOD = FABRICA; try { localStorage.removeItem('mc-golpes-modelo'); } catch {} pintarTr(); };
+$('gpFab').onclick = () => { MOD = FABRICA; try { localStorage.removeItem('mc-golpes-modelo'); } catch {} Sync.modelo(null); pintarTr(); };
 $('gpBorrar').onclick = () => { HIST.length = 0; pintarHist(); pintarActual(det.evento); };
 pintarActual(null); pintarHist(); pintarTr();
 })();
