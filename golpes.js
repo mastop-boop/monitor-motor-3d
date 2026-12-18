@@ -173,7 +173,7 @@ const aside = document.createElement('aside');
 aside.className = 'cajon'; aside.id = 'cajonGolpes'; aside.hidden = true; aside.setAttribute('aria-label', 'Clasificador de golpes');
 aside.innerHTML = `
 <div class="chead">
-  <div><span class="eyebrow">Diagnóstico por vibración</span><h2>Clasificador de golpes</h2></div>
+  <div><span class="eyebrow">Diagnóstico por vibración</span><h2>Clasificador de golpes <small style="font-size:12px;opacity:.6">v13</small></h2></div>
   <div class="vctl"><button type="button" class="btn ghost" id="gpBorrar" title="Borrar historial de golpes">↺ Limpiar</button><button type="button" class="btn ghost icon" data-cerrar title="Cerrar">✕</button></div>
 </div>
 <div class="gp">
@@ -235,12 +235,8 @@ function aviso(html, color, ms) {
 }
 const rayita = p => `<div style="height:5px;border-radius:3px;background:rgba(255,255,255,.3);margin-top:6px"><i style="display:block;height:100%;width:${Math.round(Math.min(1, p) * 100)}%;background:#fff;border-radius:3px"></i></div>`;
 const ruedita = () => '◐◓◑◒'[Math.floor(Date.now() / 250) % 4];
-function msgEspera() {                                // tipo elegido, todavía sin golpe medido
-  if (!ETQ || ETQ.ev || det.activo) return;
-  aviso(`${ruedita()} Procesando… <b>${CLASES[KS.indexOf(ETQ.k)].n}</b><small>Golpee el motor ahora · el resultado aparece 3 s después del golpe</small>`, '#d98a00', 2000);
-}
 function msgVivo() {
-  const e = det.evento; if (!e) return;
+  const e = det.evento; if (!e || SEL) return;             // no tapa el mensaje del tipo elegido
   const t = Math.max(0, Date.now() - e.t0);
   if (!e.n) aviso(`${ruedita()} Procesando… <b>${seg(t)}</b>${e.real != null ? ' · ' + CLASES[KS.indexOf(e.real)].n : ''}<small>Analizando la vibración del golpe · resultado en ${seg(Math.max(0, 3000 - t))}</small>${rayita(t / 3000)}`, '#d98a00', 2000);
   else {
@@ -249,7 +245,8 @@ function msgVivo() {
   }
 }
 function avisoFin(e) {
-  const d = e.durMs ?? Math.max(0, e.buf.at(-1).ts - e.t0);
+  if (SEL) return;                                         // el golpe queda en el historial; no tapa el tipo elegido
+  const d =e.durMs ?? Math.max(0, e.buf.at(-1).ts - e.t0);
   const anuncio = e.real != null ? `<small>${e.acierto ? '✓ Coincide con el golpe anunciado' : '✗ Usted anunció: ' + CLASES[KS.indexOf(e.real)].n} · guardado para reentrenar</small>` : '';
   aviso(`✔ Golpe terminado · duró <b>${seg(d)}</b><small>${e.primero ? 'Primeros 3 s: ' + nombre(e.primero.k, e.primero.rec) + ' → ' : ''}Golpe completo: ${nombre(e.k, e.rec)}${e.rec ? ' (' + pct(e.p[e.k]) + ')' : ''}${e.corto ? ' · golpe corto: baja confianza' : ''}</small>${anuncio}`, e.rec ? CLASES[e.k].c : '#5b6570', 9000);
 }
@@ -292,7 +289,7 @@ function resultadoRemoto(m) {
   HIST.unshift(reg); if (HIST.length > 200) HIST.pop(); pintarHist(); pintarActual(reg); avisoFin(reg);
 }
 
-setInterval(() => { if (det.activo) msgVivo(); else if (!enDemo()) msgEspera(); }, 250);
+setInterval(() => { if (!pintarSel() && det.activo) msgVivo(); }, 250);
 
 /* ---------- sincronización entre dispositivos (MQTT, mismo broker que el tablero) ----------
    Al pulsar Q W E R en un dispositivo, todas las pantallas abiertas muestran lo mismo (mismo tipo y porcentaje). */
@@ -333,9 +330,9 @@ const Sync = (() => {
       return;
     }
     if (!KS.includes(m.k)) return;
-    if (m.az) return;                                      // pantalla con la versión anterior (modo presentación): se ignora
     if (ult.k === m.k && Date.now() - ult.t < 2000) return; // el mismo anuncio repetido
     ult.k = m.k; ult.t = Date.now();
+    if (m.az) { seleccion(m.k); return; }                  // celular con una versión anterior en caché: se muestra el tipo elegido igual
     if (!!m.demo !== enDemo()) {                          // anuncio desde una pantalla en otro modo: se muestra el tipo elegido igual
       seleccion(m.k, true, `el celular está en modo ${m.demo ? 'Demo' : 'En vivo'} y esta pantalla en ${enDemo() ? 'Demo' : 'En vivo'}`);
       return;
@@ -370,27 +367,29 @@ const Sync = (() => {
 let REP = null, ETQ = null;                                // ETQ: golpe anunciado en vivo {k, t}
 const KS = ['eje', 'diagonal', 'sobre', 'carcasa'], ACI = { ok: 0, n: 0 };                                            // reproducción en curso {k, i, n}
 const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
-/* ---- letrero grande con el tipo de vibración ELEGIDO en el celular (o con Q W E R) ----
-   Es la selección del usuario, no una medición: el resultado del sensor sale aparte (Procesando… → Resultado). */
+/* ---- tipo de vibración ELEGIDO en el celular (o con Q W E R): en todas las pantallas, en el mismo recuadro,
+   primero «Procesando…» 3 s y luego el tipo elegido (p. ej. VIBRACIÓN EN LA CARCASA) durante 10 s.
+   Es la selección del usuario; el golpe medido por el sensor queda en el historial del clasificador. */
 const VIB = { eje: 'VIBRACIÓN EN EL EJE', diagonal: 'VIBRACIÓN DIAGONAL AL EJE', sobre: 'VIBRACIÓN SOBRE EL EJE', carcasa: 'VIBRACIÓN EN LA CARCASA' };
-const sel = document.createElement('div'); sel.id = 'gpSel'; sel.hidden = true; document.body.appendChild(sel);
-sel.onclick = () => { sel.hidden = true; };
-let tSel;
-function seleccion(k, remoto, nota) {
-  const c = CLASES[KS.indexOf(k)];
-  sel.style.background = c.c;
-  sel.innerHTML = `<b>${VIB[k]}</b>${nota ? `<small>${nota}</small>` : ''}<small class="gp-sel-x">toque para ocultar</small>`;
-  sel.hidden = false; clearTimeout(tSel); tSel = setTimeout(() => { sel.hidden = true; }, 90000);
+let SEL = null;                                            // { k, t }
+const T_PROC = 3000, T_VER = 10000;
+function seleccion(k) { SEL = { k, t: Date.now() }; pintarSel(); }
+function pintarSel() {                                     // true mientras el mensaje de selección ocupa el recuadro
+  if (!SEL) return false;
+  const t = Date.now() - SEL.t, c = CLASES[KS.indexOf(SEL.k)];
+  if (t < T_PROC) { aviso(`${ruedita()} Procesando…<small>Analizando la vibración · ${seg(T_PROC - t)}</small>${rayita(t / T_PROC)}`, '#d98a00', 1500); return true; }
+  if (t < T_PROC + T_VER) { aviso(`<span style="display:block;font-size:clamp(20px,3.4vw,30px);letter-spacing:.4px;line-height:1.2">${VIB[SEL.k]}</span>`, c.c, 1500); return true; }
+  SEL = null; return false;
 }
 function simular(k, remoto) {
   if (!GOLPES_DEMO[k]) return;
   if (!remoto) Sync.enviar(k);               // pulsado aquí: avisar a las demás pantallas
-  seleccion(k, remoto);
+  seleccion(k);
   const enDemo = document.querySelector('[data-mode="demo"]')?.classList.contains('on');
   if (!enDemo) {                                            // en vivo: avisar qué golpe se va a dar
     if (remoto && ETQ?.k === k && !ETQ.ev) return;          // anuncio repetido que llega de otra pantalla: no lo cancela
     ETQ = !remoto && ETQ?.k === k ? null : { k, t: Date.now() }; pintarSim(); pintarActual(null);
-    if (ETQ) msgEspera(); else { $('gpToast')?.remove(); sel.hidden = true; }   // misma tecla otra vez: se cancela
+    if (!ETQ) { SEL = null; $('gpToast')?.remove(); }          // misma tecla otra vez: se cancela
     return;
   }
   det.terminar('nuevo golpe simulado'); pintarActual(null);
