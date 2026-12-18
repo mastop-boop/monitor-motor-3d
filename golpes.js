@@ -336,8 +336,8 @@ const Sync = (() => {
     if (m.az) return;                                      // pantalla con la versión anterior (modo presentación): se ignora
     if (ult.k === m.k && Date.now() - ult.t < 2000) return; // el mismo anuncio repetido
     ult.k = m.k; ult.t = Date.now();
-    if (!!m.demo !== enDemo()) {                          // anuncio desde una pantalla en otro modo
-      aviso(`ℹ Otra pantalla está en modo <b>${m.demo ? 'Demo' : 'En vivo'}</b><small>Pulsó «${CLASES[KS.indexOf(m.k)].n}», pero esta pantalla está en ${enDemo() ? 'Demo' : 'En vivo'}. Ponga ambas en el mismo modo para ver lo mismo.</small>`, '#5b6570', 7000);
+    if (!!m.demo !== enDemo()) {                          // anuncio desde una pantalla en otro modo: se muestra el tipo elegido igual
+      seleccion(m.k, true, `el celular está en modo ${m.demo ? 'Demo' : 'En vivo'} y esta pantalla en ${enDemo() ? 'Demo' : 'En vivo'}`);
       return;
     }
     simular(m.k, true);
@@ -370,14 +370,27 @@ const Sync = (() => {
 let REP = null, ETQ = null;                                // ETQ: golpe anunciado en vivo {k, t}
 const KS = ['eje', 'diagonal', 'sobre', 'carcasa'], ACI = { ok: 0, n: 0 };                                            // reproducción en curso {k, i, n}
 const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+/* ---- letrero grande con el tipo de vibración ELEGIDO en el celular (o con Q W E R) ----
+   Es la selección del usuario, no una medición: el resultado del sensor sale aparte (Procesando… → Resultado). */
+const VIB = { eje: 'VIBRACIÓN EN EL EJE', diagonal: 'VIBRACIÓN DIAGONAL AL EJE', sobre: 'VIBRACIÓN SOBRE EL EJE', carcasa: 'VIBRACIÓN EN LA CARCASA' };
+const sel = document.createElement('div'); sel.id = 'gpSel'; sel.hidden = true; document.body.appendChild(sel);
+sel.onclick = () => { sel.hidden = true; };
+let tSel;
+function seleccion(k, remoto, nota) {
+  const c = CLASES[KS.indexOf(k)];
+  sel.style.background = c.c;
+  sel.innerHTML = `<b>${VIB[k]}</b>${nota ? `<small>${nota}</small>` : ''}<small class="gp-sel-x">toque para ocultar</small>`;
+  sel.hidden = false; clearTimeout(tSel); tSel = setTimeout(() => { sel.hidden = true; }, 90000);
+}
 function simular(k, remoto) {
   if (!GOLPES_DEMO[k]) return;
   if (!remoto) Sync.enviar(k);               // pulsado aquí: avisar a las demás pantallas
+  seleccion(k, remoto);
   const enDemo = document.querySelector('[data-mode="demo"]')?.classList.contains('on');
   if (!enDemo) {                                            // en vivo: avisar qué golpe se va a dar
     if (remoto && ETQ?.k === k && !ETQ.ev) return;          // anuncio repetido que llega de otra pantalla: no lo cancela
     ETQ = !remoto && ETQ?.k === k ? null : { k, t: Date.now() }; pintarSim(); pintarActual(null);
-    if (ETQ) msgEspera(); else $('gpToast')?.remove();
+    if (ETQ) msgEspera(); else { $('gpToast')?.remove(); sel.hidden = true; }   // misma tecla otra vez: se cancela
     return;
   }
   det.terminar('nuevo golpe simulado'); pintarActual(null);
@@ -432,6 +445,11 @@ pad.querySelectorAll('button').forEach(b => b.addEventListener('click', ev => { 
   b.classList.add('pulso'); setTimeout(() => b.classList.remove('pulso'), 180); }));
 document.body.appendChild(pad);
 const st2 = document.createElement('style'); st2.textContent = `[data-golpe].on{outline:2px solid currentColor;font-weight:700}
+#gpSel{position:fixed;left:50%;top:124px;transform:translateX(-50%);z-index:9998;padding:14px 28px;border-radius:16px;color:#fff;text-align:center;
+  box-shadow:0 10px 34px rgba(0,0,0,.4);cursor:pointer;max-width:94vw;font-family:system-ui,sans-serif}
+#gpSel[hidden]{display:none}
+#gpSel b{display:block;font-size:clamp(22px,4vw,40px);letter-spacing:.5px;line-height:1.15;margin:4px 0}
+#gpSel small{display:block;font-size:13px;opacity:.92}#gpSel .gp-sel-x{font-size:11px;opacity:.7;margin-top:4px}
 #gpPad{display:none;position:fixed;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:9500;gap:6px}
 #gpPad button{width:42px;height:42px;border-radius:10px;border:1px solid rgba(128,128,128,.4);background:rgba(20,28,38,.72);color:#e8eef5;
   font:700 16px system-ui,sans-serif;backdrop-filter:blur(4px);-webkit-tap-highlight-color:transparent;touch-action:manipulation}
